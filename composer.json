@@ -1,0 +1,66 @@
+{
+    "name": "tornadoapi/tornado-php",
+    "description": "Official PHP SDK for Tornado API: send a YouTube or Spotify URL, the video or audio file is delivered to your own storage.",
+    "type": "library",
+    "license": "MIT",
+    "keywords": [
+        "tornado",
+        "tornadoapi",
+        "youtube",
+        "youtube-downloader",
+        "spotify",
+        "podcast",
+        "video",
+        "audio",
+        "downloader",
+        "api",
+        "sdk",
+        "s3"
+    ],
+    "homepage": "https://tornadoapi.io",
+    "support": {
+        "docs": "https://docs.tornadoapi.io",
+        "source": "https://github.com/Velys-Software/tornado-php-sdk",
+        "issues": "https://github.com/Velys-Software/tornado-php-sdk/issues"
+    },
+    "authors": [
+        {
+            "name": "Tornado API",
+            "homepage": "https://tornadoapi.io"
+        }
+    ],
+    "require": {
+        "php": ">=8.1",
+        "ext-json": "*"
+    },
+    "require-dev": {
+        "nyholm/psr7": "^1.8",
+        "phpunit/phpunit": "^10.5",
+        "psr/http-client": "^1.0",
+        "psr/http-factory": "^1.0"
+    },
+    "suggest": {
+        "ext-curl": "Used by the default HTTP transport (CurlTransport).",
+        "psr/http-client-implementation": "To send requests through your own PSR-18 HTTP client (Psr18Transport).",
+        "psr/http-factory-implementation": "PSR-17 factories required by Psr18Transport."
+    },
+    "autoload": {
+        "psr-4": {
+            "TornadoApi\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "TornadoApi\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "sort-packages": true,
+        "platform": {
+            "php": "8.1.0"
+        }
+    },
+    "scripts": {
+        "test": "phpunit"
+    }
+}

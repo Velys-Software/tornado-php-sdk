@@ -1,0 +1,5 @@
+# Keep the Composer dist archive small: tests and tooling are not shipped.
+/tests export-ignore
+/phpunit.xml.dist export-ignore
+/.gitattributes export-ignore
+/.gitignore export-ignore

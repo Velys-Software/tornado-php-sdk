@@ -1,0 +1,55 @@
+<?php
+
+declare(strict_types=1);
+
+namespace TornadoApi\Exception;
+
+/**
+ * No HTTP response was received: DNS failure, refused connection, TLS error,
+ * timeout, or an error raised by a PSR-18 client.
+ */
+class TransportException extends \RuntimeException implements ExceptionInterface
+{
+    private const CURLE_COULDNT_RESOLVE_PROXY = 5;
+    private const CURLE_COULDNT_RESOLVE_HOST = 6;
+    private const CURLE_COULDNT_CONNECT = 7;
+    private const CURLE_OPERATION_TIMEDOUT = 28;
+
+    public function __construct(
+        string $message,
+        private readonly bool $timeout = false,
+        private readonly bool $connectionFailed = false,
+        int $code = 0,
+    ) {
+        parent::__construct($message, $code);
+    }
+
+    public static function fromCurl(int $errno, string $error, string $method, string $url): self
+    {
+        $detail = $error !== '' ? $error : 'unknown error';
+
+        return new self(
+            sprintf('Network error on %s %s: %s (curl error %d)', $method, $url, $detail, $errno),
+            $errno === self::CURLE_OPERATION_TIMEDOUT,
+            \in_array($errno, [self::CURLE_COULDNT_RESOLVE_PROXY, self::CURLE_COULDNT_RESOLVE_HOST, self::CURLE_COULDNT_CONNECT], true),
+            $errno,
+        );
+    }
+
+    /**
+     * True when the request hit the configured timeout.
+     */
+    public function isTimeout(): bool
+    {
+        return $this->timeout;
+    }
+
+    /**
+     * True when no connection could be opened (DNS or connect failure): the
+     * request was certainly not received by the API.
+     */
+    public function isConnectionFailure(): bool
+    {
+        return $this->connectionFailed;
+    }
+}
