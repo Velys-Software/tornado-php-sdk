@@ -46,7 +46,7 @@ use TornadoApi\Client;
 use TornadoApi\JobOptions;
 
 $tornado = new Client((string) getenv('TORNADO_API_KEY'));
-$created = $tornado->createJob('https://www.youtube.com/watch?v=dQw4w9WgXcQ', new JobOptions(format: 'mp4', maxResolution: '1080'));
+$created = $tornado->createJob('https://www.youtube.com/watch?v=VIDEO_ID', new JobOptions(format: 'mp4', maxResolution: '1080'));
 $job = $tornado->waitForJob($created->jobId);
 echo $job->rawStatus, ' ', $job->s3Url, PHP_EOL;
 ```
@@ -157,7 +157,7 @@ if ($created->isBatch()) {
 }
 
 // Several excerpts from one download, delivered to inline storage.
-$tornado->createJob('https://www.youtube.com/watch?v=dQw4w9WgXcQ', new JobOptions(
+$tornado->createJob('https://www.youtube.com/watch?v=VIDEO_ID', new JobOptions(
     clips: [new Clip('00:00:10', '00:00:40'), new Clip('120', '150')],
     storage: Storage::s3('https://s3.us-east-1.amazonaws.com', 'my-bucket', 'us-east-1', $accessKey, $secretKey),
 ));
@@ -165,8 +165,8 @@ $tornado->createJob('https://www.youtube.com/watch?v=dQw4w9WgXcQ', new JobOption
 $page = $tornado->listJobs(limit: 50, offset: 0, status: JobStatus::Failed);
 $tornado->cancelJob($jobId);         // "cancelled" (was queued) or "cancelling" (in flight)
 $tornado->deleteJobFile($jobId);     // pass the same Storage for inline S3-compatible storage
-$meta = $tornado->getMetadata('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
-$short = $tornado->isShort('https://www.youtube.com/shorts/SXHMnicI6Pg');
+$meta = $tornado->getMetadata('https://www.youtube.com/watch?v=VIDEO_ID');
+$short = $tornado->isShort('https://www.youtube.com/shorts/SHORT_ID');
 $show = $tornado->spotifyShowHasVideo('11VjrLJfoiNvgjjqov4RWh');
 $usage = $tornado->getUsage();
 ```
@@ -248,6 +248,10 @@ vendor/bin/phpunit
 ```
 
 The tests run against a simulated API (a mock transport and PHP's built-in web server). They make no call to the real API.
+
+## Content and rights
+
+Only submit content you own, have licensed, or are otherwise authorized to use. A public URL does not grant the right to copy or reuse its content. Use of the API is subject to the [Terms of Service](https://tornadoapi.io/terms) and the [Acceptable Use Policy](https://tornadoapi.io/acceptable-use). Rights holders can report content at [tornadoapi.io/notice-and-takedown](https://tornadoapi.io/notice-and-takedown).
 
 ## License
 
