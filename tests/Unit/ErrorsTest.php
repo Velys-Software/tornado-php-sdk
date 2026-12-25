@@ -198,4 +198,15 @@ final class ErrorsTest extends TestCase
         $none = ApiException::fromResponse(new Response(503, [], '{"error":"credential_encryption_unavailable","hint":"Retry later."}'), 'GET', '/usage', 0.0);
         self::assertNull($none->getRetryAfter());
     }
+
+    public function testTruncationKeepsTheMessageValidUtf8(): void
+    {
+        foreach (['', 'x', 'xx', 'xxx'] as $prefix) {
+            $body = json_encode(['error' => $prefix . str_repeat('é😀', 100)], JSON_THROW_ON_ERROR);
+            $message = ApiException::fromResponse(new Response(400, [], $body), 'POST', '/jobs', 0.0)->getMessage();
+
+            self::assertStringEndsWith('...', $message);
+            self::assertSame(1, preg_match('//u', $message));
+        }
+    }
 }

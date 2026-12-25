@@ -52,12 +52,25 @@ final class Psr18Transport implements Transport
             ));
         }
 
+        try {
+            $responseBody = (string) $psrResponse->getBody();
+        } catch (\RuntimeException $e) {
+            // Clients that stream the response raise network errors here.
+            throw new TransportException(sprintf(
+                'HTTP client error on %s %s (%s): %s',
+                $request->method(),
+                $request->url(),
+                $e::class,
+                $e->getMessage(),
+            ));
+        }
+
         $headers = [];
         foreach ($psrResponse->getHeaders() as $name => $values) {
             $headers[(string) $name] = array_values(array_map('strval', $values));
         }
 
-        return new Response($psrResponse->getStatusCode(), $headers, (string) $psrResponse->getBody());
+        return new Response($psrResponse->getStatusCode(), $headers, $responseBody);
     }
 
     /**

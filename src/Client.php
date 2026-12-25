@@ -460,6 +460,10 @@ final class Client
         if ($id === '') {
             throw new InvalidArgumentException('The identifier must not be empty.');
         }
+        if ($id === '.' || $id === '..') {
+            // Encoding leaves dots as they are: the URL would lead to another route.
+            throw new InvalidArgumentException('The identifier is not valid.');
+        }
 
         return rawurlencode($id);
     }

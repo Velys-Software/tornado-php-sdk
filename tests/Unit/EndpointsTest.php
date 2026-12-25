@@ -326,6 +326,18 @@ final class EndpointsTest extends TestCase
         $client->getJob('');
     }
 
+    public function testIdentifiersThatWouldChangeTheRouteAreRejected(): void
+    {
+        foreach (['.', '..'] as $id) {
+            try {
+                $this->client()->cancelJob($id);
+                self::fail("Accepted: $id");
+            } catch (InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
     public function testListJobs(): void
     {
         $client = $this->client();
@@ -613,5 +625,21 @@ final class EndpointsTest extends TestCase
 
         self::assertSame('Detailed usage stats are not available for marketplace users', $usage->note);
         self::assertNull($usage->storageReservedGb);
+    }
+
+    public function testClipsWithGapsInTheirKeysAreSentAsAList(): void
+    {
+        $clips = [new Clip('0', '5'), new Clip('10', '20')];
+        unset($clips[0]);
+
+        self::assertSame('[{"clip_start":"10","clip_end":"20"}]', json_encode((new JobOptions(clips: $clips))->toArray()['clips']));
+    }
+
+    public function testIntegerBeyondTheNativeRangeReadsAsNull(): void
+    {
+        $client = $this->client();
+        $this->transport->raw(200, '{"client_name":"Test","storage_limit_bytes":9223372036854775808}');
+
+        self::assertNull($client->getUsage()->storageLimitBytes);
     }
 }

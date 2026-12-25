@@ -39,7 +39,7 @@ final class Data
             return $value;
         }
         if (\is_float($value) && is_finite($value) && floor($value) === $value
-            && $value >= \PHP_INT_MIN && $value <= \PHP_INT_MAX) {
+            && $value >= \PHP_INT_MIN && $value < \PHP_INT_MAX) {
             return (int) $value;
         }
         if (\is_string($value) && preg_match('/^-?\d+$/', $value) === 1) {

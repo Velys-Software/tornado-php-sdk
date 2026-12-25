@@ -11,6 +11,7 @@ use Psr\Http\Client\ClientInterface;
 use Psr\Http\Client\NetworkExceptionInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\StreamInterface;
 use TornadoApi\Client;
 use TornadoApi\Exception\RateLimitException;
 use TornadoApi\Exception\TransportException;
@@ -115,5 +116,24 @@ final class Psr18TransportTest extends TestCase
             self::assertNull($e->getPrevious());
             self::assertStringNotContainsString(self::KEY, (string) $e);
         }
+    }
+
+    public function testBodyReadFailuresBecomeTransportExceptions(): void
+    {
+        // Clients that stream the response raise network errors only when the body is read.
+        $body = $this->createStub(StreamInterface::class);
+        $body->method('__toString')->willThrowException(new \RuntimeException('Unable to read stream contents: transfer closed'));
+        [$client, $psr] = $this->client([
+            (new PsrResponse(200))->withBody($body),
+            new PsrResponse(200, [], '{"client_name":"Test"}'),
+            (new PsrResponse(201))->withBody($body),
+        ]);
+
+        self::assertSame('Test', $client->getUsage()->clientName);
+        self::assertCount(2, $psr->requests);
+
+        $this->expectException(TransportException::class);
+        $this->expectExceptionMessage('transfer closed');
+        $client->createJob('https://www.youtube.com/watch?v=x');
     }
 }

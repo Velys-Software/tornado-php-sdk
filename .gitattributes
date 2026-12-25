@@ -1,4 +1,5 @@
 # Keep the Composer dist archive small: tests and tooling are not shipped.
+/map export-ignore
 /tests export-ignore
 /phpunit.xml.dist export-ignore
 /.gitattributes export-ignore

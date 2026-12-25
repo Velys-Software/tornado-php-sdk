@@ -205,4 +205,21 @@ final class CurlTransportTest extends TestCase
         // A refused connection is retried even for job creation: nothing reached the API.
         self::assertCount(2, $this->clock->sleeps);
     }
+
+    public function testConnectionTimeoutIsAConnectionFailure(): void
+    {
+        // Accepts TCP connections but never answers the TLS handshake: no request can be sent.
+        $listener = stream_socket_server('tcp://127.0.0.1:0');
+        self::assertIsResource($listener);
+        $client = new Client(self::KEY, baseUrl: 'https://' . stream_socket_get_name($listener, false), connectTimeout: 0.2, maxRetries: 1, clock: $this->clock);
+
+        try {
+            $client->createJob('https://www.youtube.com/watch?v=x');
+            self::fail('An exception was expected.');
+        } catch (TransportException $e) {
+            self::assertTrue($e->isTimeout());
+            self::assertTrue($e->isConnectionFailure());
+        }
+        self::assertCount(1, $this->clock->sleeps);
+    }
 }

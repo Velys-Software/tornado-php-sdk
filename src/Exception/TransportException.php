@@ -24,14 +24,18 @@ class TransportException extends \RuntimeException implements ExceptionInterface
         parent::__construct($message, $code);
     }
 
-    public static function fromCurl(int $errno, string $error, string $method, string $url): self
+    /**
+     * @param bool $requestStarted false when curl timed out before it could send anything
+     */
+    public static function fromCurl(int $errno, string $error, string $method, string $url, bool $requestStarted = true): self
     {
         $detail = $error !== '' ? $error : 'unknown error';
 
         return new self(
             sprintf('Network error on %s %s: %s (curl error %d)', $method, $url, $detail, $errno),
             $errno === self::CURLE_OPERATION_TIMEDOUT,
-            \in_array($errno, [self::CURLE_COULDNT_RESOLVE_PROXY, self::CURLE_COULDNT_RESOLVE_HOST, self::CURLE_COULDNT_CONNECT], true),
+            \in_array($errno, [self::CURLE_COULDNT_RESOLVE_PROXY, self::CURLE_COULDNT_RESOLVE_HOST, self::CURLE_COULDNT_CONNECT], true)
+                || ($errno === self::CURLE_OPERATION_TIMEDOUT && !$requestStarted),
             $errno,
         );
     }
@@ -45,7 +49,7 @@ class TransportException extends \RuntimeException implements ExceptionInterface
     }
 
     /**
-     * True when no connection could be opened (DNS or connect failure): the
+     * True when no connection could be opened (DNS or connect failure or timeout): the
      * request was certainly not received by the API.
      */
     public function isConnectionFailure(): bool
