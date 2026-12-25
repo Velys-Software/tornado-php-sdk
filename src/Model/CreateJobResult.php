@@ -35,6 +35,8 @@ final class CreateJobResult
         public readonly ?string $channelId,
         /** YouTube channel batches. */
         public readonly ?string $playlistId,
+        /** A requested conversion will not be applied: the file is delivered with its source codecs. */
+        public readonly ?string $reencodingNotice,
         public readonly array $raw,
     ) {
     }
@@ -63,6 +65,7 @@ final class CreateJobResult
             $jobIds,
             Data::string($data, 'channel_id'),
             Data::string($data, 'playlist_id'),
+            Data::string($data, 'reencoding_notice'),
             $data,
         );
     }

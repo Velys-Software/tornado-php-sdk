@@ -42,6 +42,22 @@ final class RedactionTest extends TestCase
         ];
     }
 
+    /**
+     * What dump() and dd() of symfony/var-dumper show: private properties,
+     * whatever __debugInfo() returns, and the variables captured by closures.
+     */
+    private static function deepDump(mixed $value): string
+    {
+        if ($value instanceof \Closure) {
+            $value = (new \ReflectionFunction($value))->getStaticVariables();
+        }
+        if (\is_object($value)) {
+            $value = (array) $value;
+        }
+
+        return \is_array($value) ? implode("\n", array_map(self::deepDump(...), $value)) : var_export($value, true);
+    }
+
     private static function assertNoSecret(string $haystack, string ...$secrets): void
     {
         foreach ($secrets as $secret) {
@@ -191,5 +207,30 @@ final class RedactionTest extends TestCase
         $client->getUsage();
 
         self::assertSame('sk_test_key', $transport->last()->headers()['x-api-key']);
+    }
+
+    public function testDeepDumpersDoNotShowCredentials(): void
+    {
+        $transport = new MockTransport();
+        $transport->json(201, ['job_id' => 'j1']);
+        $client = new Client(self::KEY, transport: $transport, clock: new FakeClock());
+        $options = new JobOptions(
+            cookies: 'COOKIE_SECRET_VALUE',
+            storage: Storage::s3('https://s3.example.test', 'bucket-name', 'us-east-1', 'ACCESS_SECRET_VALUE', 'SECRET_SECRET_VALUE'),
+        );
+        $client->createJob('https://www.youtube.com/watch?v=x', $options);
+
+        $dump = self::deepDump([$client, $options, $transport->last()]);
+
+        self::assertStringContainsString('bucket-name', $dump);
+        self::assertNoSecret($dump, self::KEY, 'COOKIE_SECRET_VALUE', 'ACCESS_SECRET_VALUE', 'SECRET_SECRET_VALUE');
+    }
+
+    public function testStoragesWithDifferentCredentialsAreNotEqual(): void
+    {
+        $storage = Storage::blob('account', 'container', 'KEY_ONE');
+
+        self::assertFalse($storage == Storage::blob('account', 'container', 'KEY_TWO'));
+        self::assertSame($storage->toArray(), (clone $storage)->toArray());
     }
 }

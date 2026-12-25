@@ -17,9 +17,11 @@ final class Request
     public const API_KEY_HEADER = 'x-api-key';
 
     private ?Secret $body;
+    private ?float $maxDuration = null;
 
     /**
-     * @param array<string, string> $headers headers other than the API key
+     * @param array<string, string> $headers    headers other than the API key
+     * @param bool                  $idempotent see {@see isIdempotent()}
      */
     public function __construct(
         private readonly string $method,
@@ -27,6 +29,7 @@ final class Request
         private readonly array $headers,
         private readonly Secret $apiKey,
         #[\SensitiveParameter] ?string $body = null,
+        private readonly bool $idempotent = true,
     ) {
         $this->body = $body === null ? null : new Secret($body);
     }
@@ -54,6 +57,33 @@ final class Request
     public function body(): ?string
     {
         return $this->body?->reveal();
+    }
+
+    /**
+     * False when a second copy of the request could create a job twice or be
+     * refused because the first copy was applied. A transport must then never
+     * send it again on its own: only the client decides.
+     */
+    public function isIdempotent(): bool
+    {
+        return $this->idempotent;
+    }
+
+    /**
+     * Longest time this request may take, in seconds, when it is shorter than the
+     * timeout of the transport; null when only that timeout applies.
+     */
+    public function maxDuration(): ?float
+    {
+        return $this->maxDuration;
+    }
+
+    public function withMaxDuration(float $seconds): self
+    {
+        $request = clone $this;
+        $request->maxDuration = $seconds;
+
+        return $request;
     }
 
     /**

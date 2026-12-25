@@ -34,7 +34,7 @@ final class EndpointsTest extends TestCase
         self::assertSame('https://api.example.test/jobs', $request->url());
         self::assertSame(['url' => 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'], $this->transport->lastJson());
         self::assertSame(self::API_KEY, $request->headers()['x-api-key']);
-        self::assertSame('tornado-sdk-php/0.1.0', $request->headers()['User-Agent']);
+        self::assertSame(Client::USER_AGENT, $request->headers()['User-Agent']);
         self::assertSame('application/json', $request->headers()['Content-Type']);
         self::assertSame('application/json', $request->headers()['Accept']);
         self::assertSame('550e8400-e29b-41d4-a716-446655440000', $result->jobId);
@@ -44,7 +44,7 @@ final class EndpointsTest extends TestCase
 
     public function testUserAgentConstant(): void
     {
-        self::assertSame('tornado-sdk-php/0.1.0', Client::USER_AGENT);
+        self::assertSame('tornado-sdk-php/' . Client::VERSION, Client::USER_AGENT);
     }
 
     public function testCreateJobSerializesEveryDocumentedOption(): void
@@ -226,7 +226,7 @@ final class EndpointsTest extends TestCase
             'total_duration_ms' => 8050,
             'file_size' => 52428800,
             'native_video_codec' => 'avc1',
-            'download_strategy' => 'native',
+            'download_strategy' => 'primary',
             'download_retries' => 1,
             'requested_quality' => 'best',
             'actual_quality' => '1080p',
@@ -256,7 +256,7 @@ final class EndpointsTest extends TestCase
         self::assertSame(45.2, $job->metrics->downloadSpeedMbps);
         self::assertSame(120.0, $job->metrics->uploadSpeedMbps);
         self::assertSame(3200, $job->metrics->downloadDurationMs);
-        self::assertSame('native', $job->metrics->downloadStrategy);
+        self::assertSame('primary', $job->metrics->downloadStrategy);
         self::assertNull($job->metrics->muxDurationMs);
         self::assertSame('mp4', $job->raw['format']);
         self::assertCount(1, $job->clipFiles);
@@ -324,6 +324,18 @@ final class EndpointsTest extends TestCase
         $client = $this->client();
         $this->expectException(InvalidArgumentException::class);
         $client->getJob('');
+    }
+
+    public function testIdentifiersThatWouldChangeTheRouteAreRejected(): void
+    {
+        foreach (['.', '..'] as $id) {
+            try {
+                $this->client()->cancelJob($id);
+                self::fail("Accepted: $id");
+            } catch (InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
     }
 
     public function testListJobs(): void
@@ -443,6 +455,17 @@ final class EndpointsTest extends TestCase
         self::assertSame('b1', $result->batchId);
         self::assertSame(3, $result->totalJobs);
         self::assertSame(['1', '2', '3'], $result->jobIds);
+        self::assertSame([], $result->rejectedJobs);
+    }
+
+    public function testCreateBulkJobsReportsRejectedItems(): void
+    {
+        $client = $this->client();
+        $this->transport->json(201, ['batch_id' => 'b1', 'total_jobs' => 1, 'job_ids' => ['1'], 'rejected_jobs' => [1]]);
+
+        $result = $client->createBulkJobs(['https://youtube.com/watch?v=video1', 'https://youtube.com/watch?v=video2']);
+
+        self::assertSame([1], $result->rejectedJobs);
     }
 
     public function testBulkRejectsUnknownItems(): void
@@ -602,5 +625,21 @@ final class EndpointsTest extends TestCase
 
         self::assertSame('Detailed usage stats are not available for marketplace users', $usage->note);
         self::assertNull($usage->storageReservedGb);
+    }
+
+    public function testClipsWithGapsInTheirKeysAreSentAsAList(): void
+    {
+        $clips = [new Clip('0', '5'), new Clip('10', '20')];
+        unset($clips[0]);
+
+        self::assertSame('[{"clip_start":"10","clip_end":"20"}]', json_encode((new JobOptions(clips: $clips))->toArray()['clips']));
+    }
+
+    public function testIntegerBeyondTheNativeRangeReadsAsNull(): void
+    {
+        $client = $this->client();
+        $this->transport->raw(200, '{"client_name":"Test","storage_limit_bytes":9223372036854775808}');
+
+        self::assertNull($client->getUsage()->storageLimitBytes);
     }
 }

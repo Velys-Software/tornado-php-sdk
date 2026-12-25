@@ -20,7 +20,7 @@ final class Failure
         /** Same value as the job's `failure_kind`, for example `geo_blocked` or `destination_permission`. */
         public readonly ?string $kind,
         public readonly ?string $message,
-        /** `precheck`, `native`, `destination` or `worker`. */
+        /** Stage that established the failure, for example `precheck`, `destination` or `worker`. New values can appear. */
         public readonly ?string $detectedBy,
         public readonly array $allowedCountries,
         public readonly array $blockedCountries,

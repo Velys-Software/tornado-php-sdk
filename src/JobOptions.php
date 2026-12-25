@@ -124,7 +124,7 @@ final class JobOptions
             }
         }
         if ($this->clips !== null) {
-            $data['clips'] = array_map(static fn (Clip $clip): array => $clip->toArray(), $this->clips);
+            $data['clips'] = array_map(static fn (Clip $clip): array => $clip->toArray(), array_values($this->clips));
         }
         if ($this->storage !== null) {
             $data['storage'] = $this->storage->toArray();

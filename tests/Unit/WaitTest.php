@@ -6,8 +6,11 @@ namespace TornadoApi\Tests\Unit;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use TornadoApi\Client;
 use TornadoApi\Exception\InvalidArgumentException;
 use TornadoApi\Exception\NotFoundException;
+use TornadoApi\Exception\ServerException;
+use TornadoApi\Exception\TransportException;
 use TornadoApi\Exception\WaitTimeoutException;
 use TornadoApi\Model\BatchStatus;
 use TornadoApi\Model\JobStatus;
@@ -85,6 +88,55 @@ final class WaitTest extends TestCase
         // 3 + 3 + 3 + 1: the last sleep stops at the deadline, then one last read.
         self::assertSame([3.0, 3.0, 3.0, 1.0], $this->clock->sleeps);
         self::assertCount(5, $this->transport->requests);
+    }
+
+    /**
+     * @return iterable<string, array{\Closure(Client): mixed}>
+     */
+    public static function waitsOfTwoSeconds(): iterable
+    {
+        yield 'job' => [static fn (Client $client) => $client->waitForJob('j1', timeout: 2)];
+        yield 'batch' => [static fn (Client $client) => $client->waitForBatch('b1', timeout: 2)];
+    }
+
+    #[DataProvider('waitsOfTwoSeconds')]
+    public function testNothingIsRetriedAfterTheDeadline(\Closure $wait): void
+    {
+        $client = $this->client();
+        $this->transport->json(503, ['error' => 'unavailable'], ['Retry-After' => '4']);
+
+        try {
+            $wait($client);
+            self::fail('An exception was expected.');
+        } catch (WaitTimeoutException $e) {
+            self::assertInstanceOf(ServerException::class, $e->getPrevious());
+            self::assertNull($e->getLastJob());
+            self::assertNull($e->getLastBatch());
+        }
+        self::assertSame([2.0], $this->clock->sleeps);
+        self::assertCount(1, $this->transport->requests);
+    }
+
+    public function testAnErrorBeforeTheDeadlineIsNotATimeout(): void
+    {
+        $client = $this->client(maxRetries: 1);
+        $this->transport->json(200, self::job('Processing'));
+        $this->transport->fail(new TransportException('reset'))->fail(new TransportException('reset'));
+
+        $this->expectException(TransportException::class);
+        $client->waitForJob('j1', timeout: 60);
+    }
+
+    public function testAnAttemptMayNotOutliveTheWait(): void
+    {
+        $client = $this->client();
+        $this->transport->json(200, self::job('Processing'));
+        $this->transport->json(200, self::job('Processing'));
+        $this->transport->json(200, self::job('Completed'));
+
+        $client->waitForJob('j1', timeout: 10, pollInterval: 6);
+
+        self::assertSame([10.0, 4.0, 0.5], array_map(static fn ($request) => $request->maxDuration(), $this->transport->requests));
     }
 
     public function testErrorsWhilePollingPropagate(): void

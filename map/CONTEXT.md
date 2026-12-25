@@ -12,7 +12,7 @@ Tout le code de la bibliothèque est actif. Les tests et exemples ne sont pas li
 
 | Nom | Sens 1 | Sens 2 |
 |---|---|---|
-| Authentification d'un webhook | Clé partagée comparée : `src/Webhook.php:55` | Signature `X-Tornado-Signature` : analysée, HMAC non calculé par le SDK (`src/Webhook.php:21`) |
+| Authentification d'un webhook | Clé partagée comparée : `src/Webhook.php:57` | Signature `X-Tornado-Signature` : analysée, HMAC non calculé par le SDK (`src/Webhook.php:23`) |
 | Transport HTTP | cURL intégré : `src/Http/CurlTransport.php` | Client PSR-18 fourni par l'application : `src/Http/Psr18Transport.php` |
 
 ## Frontières

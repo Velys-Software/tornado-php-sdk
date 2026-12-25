@@ -29,7 +29,7 @@ final class JobMetrics
         public readonly ?int $queueWaitMs,
         public readonly ?string $nativeVideoCodec,
         public readonly ?string $nativeAudioCodec,
-        /** `native`, `ytdlp` or `cascade`. */
+        /** Download path that delivered the file: `primary`, `primary_alt`, `fallback_1`, `fallback_2`, `fallback_3` or `other`. */
         public readonly ?string $downloadStrategy,
         public readonly ?int $cascadeTotalAttempts,
         public readonly ?int $downloadRetries,
