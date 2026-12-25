@@ -34,10 +34,12 @@
         "ext-json": "*"
     },
     "require-dev": {
+        "guzzlehttp/guzzle": "^8.8",
         "nyholm/psr7": "^1.8",
         "phpunit/phpunit": "^10.5",
         "psr/http-client": "^1.0",
-        "psr/http-factory": "^1.0"
+        "psr/http-factory": "^1.0",
+        "symfony/http-client": "^6.4"
     },
     "suggest": {
         "ext-curl": "Used by the default HTTP transport (CurlTransport).",

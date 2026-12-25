@@ -19,6 +19,8 @@ final class RetryResult
         public readonly ?string $jobId,
         public readonly ?string $originalJobId,
         public readonly ?string $message,
+        /** A requested conversion will not be applied: the file is delivered with its source codecs. */
+        public readonly ?string $reencodingNotice,
         public readonly array $raw,
     ) {
     }
@@ -32,6 +34,7 @@ final class RetryResult
             Data::string($data, 'job_id'),
             Data::string($data, 'original_job_id'),
             Data::string($data, 'message'),
+            Data::string($data, 'reencoding_notice'),
             $data,
         );
     }

@@ -19,7 +19,8 @@ final class Request
     private ?Secret $body;
 
     /**
-     * @param array<string, string> $headers headers other than the API key
+     * @param array<string, string> $headers    headers other than the API key
+     * @param bool                  $idempotent see {@see isIdempotent()}
      */
     public function __construct(
         private readonly string $method,
@@ -27,6 +28,7 @@ final class Request
         private readonly array $headers,
         private readonly Secret $apiKey,
         #[\SensitiveParameter] ?string $body = null,
+        private readonly bool $idempotent = true,
     ) {
         $this->body = $body === null ? null : new Secret($body);
     }
@@ -54,6 +56,16 @@ final class Request
     public function body(): ?string
     {
         return $this->body?->reveal();
+    }
+
+    /**
+     * False when a second copy of the request could create a job twice or be
+     * refused because the first copy was applied. A transport must then never
+     * send it again on its own: only the client decides.
+     */
+    public function isIdempotent(): bool
+    {
+        return $this->idempotent;
     }
 
     /**

@@ -60,7 +60,7 @@ final class CurlTransportTest extends TestCase
         $request = $requests[0];
         self::assertSame('POST', $request['method']);
         self::assertSame('/jobs', $request['path']);
-        self::assertSame('tornado-sdk-php/0.1.0', $request['headers']['user-agent']);
+        self::assertSame(Client::USER_AGENT, $request['headers']['user-agent']);
         self::assertSame(self::KEY, $request['headers']['x-api-key']);
         self::assertSame('application/json', $request['headers']['content-type']);
         self::assertSame('application/json', $request['headers']['accept']);

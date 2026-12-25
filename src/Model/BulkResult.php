@@ -29,6 +29,8 @@ final class BulkResult
          * be queued; submit them again. Empty when every item was accepted.
          */
         public readonly array $rejectedJobs,
+        /** A requested conversion will not be applied: the file is delivered with its source codecs. */
+        public readonly ?string $reencodingNotice,
         public readonly array $raw,
     ) {
     }
@@ -43,6 +45,7 @@ final class BulkResult
             Data::int($data, 'total_jobs'),
             Data::stringList($data, 'job_ids'),
             Data::intList($data, 'rejected_jobs'),
+            Data::string($data, 'reencoding_notice'),
             $data,
         );
     }

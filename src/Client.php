@@ -7,7 +7,10 @@ namespace TornadoApi;
 use TornadoApi\Clock\Clock;
 use TornadoApi\Clock\SystemClock;
 use TornadoApi\Exception\ApiException;
+use TornadoApi\Exception\ExceptionInterface;
 use TornadoApi\Exception\InvalidArgumentException;
+use TornadoApi\Exception\InvalidRequestException;
+use TornadoApi\Exception\ServerException;
 use TornadoApi\Exception\TransportException;
 use TornadoApi\Exception\UnexpectedResponseException;
 use TornadoApi\Exception\WaitTimeoutException;
@@ -44,10 +47,11 @@ use TornadoApi\Model\Usage;
  * jobs (`createJob`, `createBulkJobs`, `retryJob`): the API documents that a
  * 503 can follow a write whose acknowledgement was lost, so a blind retry
  * could create the job twice. Set `retryJobCreationOnServerError` to change that.
+ * Once a success status has arrived, those calls are never sent again.
  */
 final class Client
 {
-    public const VERSION = '0.1.0';
+    public const VERSION = '0.1.1';
     public const USER_AGENT = 'tornado-sdk-php/' . self::VERSION;
     public const DEFAULT_BASE_URL = 'https://api.tornadoapi.io';
 
@@ -113,12 +117,17 @@ final class Client
      * `POST /jobs`: creates a download job. A YouTube playlist (`list=PL…`,
      * `UU…`, `OL…`), a channel URL or a Spotify show creates a whole batch:
      * check {@see CreateJobResult::isBatch()}.
+     *
+     * Listing a large playlist, channel or show can take minutes: raise the
+     * client's `timeout`. Beyond about 2 minutes a gateway can answer 5xx while
+     * the batch is still created: look for it with {@see listJobs()} before
+     * calling again.
      */
     public function createJob(string $url, ?JobOptions $options = null): CreateJobResult
     {
         $body = ['url' => $url] + ($options?->toArray() ?? []);
 
-        return CreateJobResult::fromArray($this->request('POST', '/jobs', json: $body, idempotent: false));
+        return CreateJobResult::fromArray($this->request('POST', '/jobs', json: $body, createsJob: true));
     }
 
     /**
@@ -187,7 +196,26 @@ final class Client
      */
     public function cancelJob(string $jobId): CancelResult
     {
-        return CancelResult::fromArray($this->request('DELETE', '/jobs/' . self::segment($jobId)));
+        $lostAttempt = null;
+        try {
+            return CancelResult::fromArray($this->request('DELETE', '/jobs/' . self::segment($jobId), idempotent: false, lostAttempt: $lostAttempt));
+        } catch (InvalidRequestException $e) {
+            // The lost attempt may have cancelled the job, which makes the next one fail.
+            if ($lostAttempt === null || $e->getStatusCode() !== 400 || !$this->isCancelled($jobId)) {
+                throw $e;
+            }
+
+            return CancelResult::fromArray(['message' => 'Job cancelled by an earlier attempt', 'job_id' => $jobId, 'status' => 'cancelled']);
+        }
+    }
+
+    private function isCancelled(string $jobId): bool
+    {
+        try {
+            return $this->getJob($jobId)->status === JobStatus::Cancelled;
+        } catch (ExceptionInterface) {
+            return false;
+        }
     }
 
     /**
@@ -196,7 +224,7 @@ final class Client
      */
     public function retryJob(string $jobId): RetryResult
     {
-        return RetryResult::fromArray($this->request('POST', '/jobs/' . self::segment($jobId) . '/retry', idempotent: false));
+        return RetryResult::fromArray($this->request('POST', '/jobs/' . self::segment($jobId) . '/retry', createsJob: true));
     }
 
     /**
@@ -208,7 +236,13 @@ final class Client
     {
         $body = $storage === null ? null : ['storage' => $storage->toArray()];
 
-        return DeleteFileResult::fromArray($this->request('DELETE', '/jobs/' . self::segment($jobId) . '/file', json: $body));
+        $lostAttempt = null;
+        try {
+            return DeleteFileResult::fromArray($this->request('DELETE', '/jobs/' . self::segment($jobId) . '/file', json: $body, idempotent: false, lostAttempt: $lostAttempt));
+        } catch (InvalidRequestException $e) {
+            // The lost attempt may have deleted the file: "no file to delete" would mislead.
+            throw $e->getStatusCode() === 400 && $lostAttempt !== null ? $lostAttempt : $e;
+        }
     }
 
     // ------------------------------------------------------------------ Bulk
@@ -232,7 +266,7 @@ final class Client
         }
         $body = ['jobs' => $items] + ($options?->toArray() ?? []);
 
-        return BulkResult::fromArray($this->request('POST', '/jobs/bulk', json: $body, idempotent: false));
+        return BulkResult::fromArray($this->request('POST', '/jobs/bulk', json: $body, createsJob: true));
     }
 
     // ------------------------------------------------------------------ Batches
@@ -367,8 +401,11 @@ final class Client
     /**
      * Sends a request with retries and returns the decoded JSON object.
      *
-     * @param array<string, string|int> $query
-     * @param array<string, mixed>|null $json
+     * @param array<string, string|int>               $query
+     * @param array<string, mixed>|null               $json
+     * @param bool                                    $createsJob  not sent again when the API may have received it, unless the client opted in
+     * @param bool                                    $idempotent  see {@see Request::isIdempotent()}; always false when `$createsJob`
+     * @param ServerException|TransportException|null $lostAttempt receives the first failure after which the API may have applied the request
      *
      * @return array<string, mixed>
      */
@@ -377,7 +414,9 @@ final class Client
         string $path,
         array $query = [],
         #[\SensitiveParameter] ?array $json = null,
+        bool $createsJob = false,
         bool $idempotent = true,
+        ServerException|TransportException|null &$lostAttempt = null,
     ): array {
         $url = $this->baseUrl . $path . ($query === [] ? '' : '?' . http_build_query($query, '', '&', \PHP_QUERY_RFC3986));
         $headers = ['Accept' => 'application/json', 'User-Agent' => self::USER_AGENT];
@@ -395,13 +434,20 @@ final class Client
         // stack traces of the exceptions thrown below on PHP 8.1, which has no
         // #[\SensitiveParameter].
         $json = null;
-        $request = new Request($method, $url, $headers, $this->apiKey, $body);
-        $retryOnServerError = $idempotent || $this->retryJobCreationOnServerError;
+        $request = new Request($method, $url, $headers, $this->apiKey, $body, $idempotent && !$createsJob);
+        $retryOnServerError = !$createsJob || $this->retryJobCreationOnServerError;
 
         for ($attempt = 0; ; ++$attempt) {
             try {
                 $response = $this->transport->send($request);
             } catch (TransportException $e) {
+                $status = $e->getResponseStatus() ?? 0;
+                if ($createsJob && $status >= 200 && $status < 300) {
+                    throw new TransportException(self::lostJobMessage($e), $e->isTimeout(), code: $e->getCode(), responseStatus: $status);
+                }
+                if (!$e->isConnectionFailure()) {
+                    $lostAttempt ??= $e;
+                }
                 if ($attempt >= $this->maxRetries || !($retryOnServerError || $e->isConnectionFailure())) {
                     throw $e;
                 }
@@ -410,10 +456,17 @@ final class Client
             }
 
             if ($response->status >= 200 && $response->status < 300) {
-                return self::decode($response->body, $method, $path);
+                try {
+                    return self::decode($response->body, $method, $path);
+                } catch (UnexpectedResponseException $e) {
+                    throw $createsJob ? new UnexpectedResponseException(self::lostJobMessage($e)) : $e;
+                }
             }
 
             $error = ApiException::fromResponse($response, $method, $path, $this->clock->unixTime());
+            if ($error instanceof ServerException) {
+                $lostAttempt ??= $error;
+            }
             $retryable = $response->status === 429 || ($response->status >= 500 && $retryOnServerError);
             if (!$retryable || $attempt >= $this->maxRetries) {
                 throw $error;
@@ -424,6 +477,11 @@ final class Client
             }
             $this->clock->sleep($delay);
         }
+    }
+
+    private static function lostJobMessage(TransportException|UnexpectedResponseException $e): string
+    {
+        return 'The API created the job, but its ID was lost with the response: look for it with listJobs() instead of sending the request again. ' . $e->getMessage();
     }
 
     /**

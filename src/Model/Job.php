@@ -43,6 +43,8 @@ final class Job
         public readonly ?Failure $failure,
         /** Informational: a requested conversion was not applied; the file was delivered with its source codecs. */
         public readonly ?string $reencodingNotice,
+        /** Informational: the file does not start at the beginning of the video. */
+        public readonly ?ContentNotice $contentNotice,
         public readonly ?string $title,
         public readonly ?string $description,
         public readonly ?string $releaseDate,
@@ -71,6 +73,7 @@ final class Job
     {
         $rawStatus = Data::string($data, 'status') ?? '';
         $failure = Data::object($data, 'failure');
+        $contentNotice = Data::object($data, 'content_notice');
 
         return new self(
             Data::string($data, 'id') ?? '',
@@ -87,6 +90,7 @@ final class Job
             Data::string($data, 'failure_kind'),
             $failure === null ? null : Failure::fromArray($failure),
             Data::string($data, 'reencoding_notice'),
+            $contentNotice === null ? null : ContentNotice::fromArray($contentNotice),
             Data::string($data, 'title'),
             Data::string($data, 'description'),
             Data::string($data, 'release_date'),
