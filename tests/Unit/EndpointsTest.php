@@ -443,6 +443,17 @@ final class EndpointsTest extends TestCase
         self::assertSame('b1', $result->batchId);
         self::assertSame(3, $result->totalJobs);
         self::assertSame(['1', '2', '3'], $result->jobIds);
+        self::assertSame([], $result->rejectedJobs);
+    }
+
+    public function testCreateBulkJobsReportsRejectedItems(): void
+    {
+        $client = $this->client();
+        $this->transport->json(201, ['batch_id' => 'b1', 'total_jobs' => 1, 'job_ids' => ['1'], 'rejected_jobs' => [1]]);
+
+        $result = $client->createBulkJobs(['https://youtube.com/watch?v=video1', 'https://youtube.com/watch?v=video2']);
+
+        self::assertSame([1], $result->rejectedJobs);
     }
 
     public function testBulkRejectsUnknownItems(): void

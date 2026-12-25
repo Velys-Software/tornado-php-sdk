@@ -116,6 +116,18 @@ final class Data
     /**
      * @param array<array-key, mixed> $data
      *
+     * @return list<int>
+     */
+    public static function intList(array $data, string $key): array
+    {
+        $value = $data[$key] ?? null;
+
+        return \is_array($value) ? array_values(array_filter($value, \is_int(...))) : [];
+    }
+
+    /**
+     * @param array<array-key, mixed> $data
+     *
      * @return list<array<string, mixed>>
      */
     public static function objectList(array $data, string $key): array
