@@ -1,8 +1,8 @@
 # Tornado PHP SDK reference
 
-Describes the source at commit `0644239` (2026-12-25).
+Describes version 0.1.0 of the SDK.
 
-This page lists the whole public surface of the SDK. For a guided introduction, read the [README](README.md). For the meaning of every API field, read the [API documentation](https://docs.tornadoapi.io).
+This page lists the main types and methods of the SDK. For a guided introduction, read the [README](README.md). For the meaning of every API field, read the [API documentation](https://docs.tornadoapi.io).
 
 ## Contents
 
@@ -90,20 +90,20 @@ Use named arguments: `new JobOptions(format: 'mp4', folder: 'my-folder')`, and `
 | `videoCodec` | `video_codec` | yes | `copy`, `h264`, `h265`, `hevc`, `vp9`, `vp8` |
 | `audioCodec` | `audio_codec` | yes | `copy`, `aac`, `opus`, `mp3`, `vorbis` |
 | `audioBitrate` | `audio_bitrate` | yes | Audio bitrate, for example `192k` |
-| `videoQuality` | `video_quality` | yes | CRF value, 0 to 51 |
+| `videoQuality` | `video_quality` | yes | CRF value, 0 to 51 (lower is better); used only when the video codec is not `copy` |
 | `qualityPreset` | `quality_preset` | yes | `highest`, `high`, `medium`, `low`, `lowest` |
 | `maxResolution` | `max_resolution` | yes | `best`, `2160`, `1440`, `1080`, `720`, `480`, `360`, `240`, `144`, `lowest` |
 | `filename` | `filename` | per item | Output file name; for bulk, set it on each item |
 | `folder` | `folder` | yes | Folder prefix of the delivered file |
 | `audioOnly` | `audio_only` | yes | Deliver audio only; set the format explicitly |
 | `downloadSubtitles` | `download_subtitles` | yes | Also deliver subtitles |
-| `downloadThumbnail` | `download_thumbnail` | yes | Also deliver the thumbnail |
+| `downloadThumbnail` | `download_thumbnail` | yes | Also deliver the thumbnail. Do not rely on it for YouTube: the job can complete without one |
 | `clipStart` | `clip_start` | yes | Start of a single clip, for example `00:01:30` |
 | `clipEnd` | `clip_end` | yes | End of a single clip |
-| `clips` | `clips` | no | Several clips (1 to 100) from one source; replaces the single clip fields |
+| `clips` | `clips` | no | Several clips (1 to 100) from one source; cannot be combined with the single clip fields |
 | `liveRecording` | `live_recording` | yes | Record a live stream |
 | `liveFromStart` | `live_from_start` | yes | Record the live stream from its beginning |
-| `maxDuration` | `max_duration` | yes | Maximum duration, in seconds |
+| `maxDuration` | `max_duration` | yes | Maximum recording time of a live stream, in seconds. On-demand videos are delivered, and billed, in full |
 | `waitForVideo` | `wait_for_video` | yes | Wait for a scheduled stream |
 | `webhookUrl` | `webhook_url` | yes | URL that receives the job notifications |
 | `enableProgressWebhook` | `enable_progress_webhook` | no | Also send `progress` notifications |
@@ -130,8 +130,8 @@ The main properties of `Job` are:
 | `id` | Job ID |
 | `status` | Current status, see [Waiting for completion](#waiting-for-completion) |
 | `step` | Processing step while the job runs |
-| `s3Url` | Delivery URL of the main file; use it unchanged, query string included |
-| `s3Key` | Storage key of the main file |
+| `s3Url` | Delivery URL of the main file; use it unchanged, query string included. Filled by `getJob` and `waitForJob`, empty in `listJobs` |
+| `s3Key` | Storage key of the main file. Filled by `listJobs` only, empty after `getJob` and `waitForJob` |
 | `subtitleUrl` | Delivery URL of the subtitles |
 | `thumbnailUrl` | Delivery URL of the thumbnail |
 | `clipFiles` | One entry per clip, in request order |
@@ -177,7 +177,7 @@ When the time is over, a `WaitTimeoutException` is thrown; `getLastJob()` and `g
 A bulk request and a batch are different things:
 
 - A **bulk request** submits 1 to 100 URLs that share the same options. Its `batch_id` groups the jobs, but it cannot be read with `GET /batch/{id}`: follow each returned job ID. The API can accept only part of the list: compare the returned total with the number of URLs you sent. `rejected_jobs` in the response then gives the refused positions, from 0. Read it in `raw['rejected_jobs']`.
-- A **batch** is created by the API when the URL of a job is a playlist, a channel or a Spotify show. It has its own status and counters.
+- A **batch** is created by the API when the URL of a job is a playlist, a channel or a Spotify show. It has its own status and counters. A video link that also names a playlist (`watch?v=…&list=PL…`) counts as a playlist: every video is downloaded, and each one is billed.
 
 | Batch status | Meaning |
 |---|---|
@@ -225,13 +225,19 @@ Branch on the status and on the failure kind, not on the text of the error.
 
 The option is `retryJobCreationOnServerError`. Turning it on can create a job twice.
 
+This table describes the retries made by the SDK. In version 0.1.0, cURL can also send a `POST` again by itself when a reused connection drops, so a creation can be received twice even with the option off. With `Psr18Transport`, the behavior depends on your HTTP client, and a connection that could not be opened is not retried for creation calls.
+
 The wait doubles at each attempt, with random jitter between 50% and 100%. When the API gives a delay (`Retry-After` in seconds or as a date, or `retry_after` in the body), the client uses it. A delay above `maxRetryDelay` is not waited: the exception is thrown at once.
 
 The cURL transport does not follow redirects.
 
+**Before you submit again after an error:** an error without a response does not prove that nothing was created. The API can keep creating jobs, for example for a long channel, after the client gave up. Look at `listJobs` first, because a second submission is downloaded and billed too.
+
+The end of a wait does not stop the job: it continues on the server. [Cancelling a job](https://docs.tornadoapi.io/api-reference/jobs/cancel) while it downloads is billed for the data already downloaded.
+
 ## Webhooks
 
-Tornado has two families of notifications. Endpoints created for an organization in the dashboard can carry a shared key in the `X-Tornado-Webhook-Key` header. Notifications sent to the `webhook_url` of a job can carry an `X-Tornado-Signature` header of the form `t=<unix-seconds>,v1=<hex-hmac>` when signing is enabled for your key.
+Tornado has two families of notifications. Endpoints created for an organization in the dashboard use one of two modes, chosen there: a shared key in the `X-Tornado-Webhook-Key` header, or an HMAC signature in `X-Tornado-Signature`. In signature mode the shared key is not sent, so check the mode of your endpoint first. Notifications sent to the `webhook_url` of a job can carry an `X-Tornado-Signature` header of the form `t=<unix-seconds>,v1=<hex-hmac>` when signing is enabled for your key.
 
 | Family | Event | Sent when |
 |---|---|---|
@@ -291,9 +297,10 @@ $bulk = $tornado->createBulkJobs(
     new BulkOptions(folder: 'my-folder'),
 );
 print_r($bulk->jobIds);
+print_r($bulk->raw['rejected_jobs'] ?? []);
 ```
 
-Verify an organization webhook:
+Verify an organization webhook (endpoint in shared key mode):
 
 ```php
 use TornadoApi\Webhook;
