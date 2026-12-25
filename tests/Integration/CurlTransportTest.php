@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace TornadoApi\Tests\Integration;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
 use TornadoApi\Client;
@@ -12,6 +13,7 @@ use TornadoApi\Exception\InvalidRequestException;
 use TornadoApi\Exception\NotFoundException;
 use TornadoApi\Exception\ServerException;
 use TornadoApi\Exception\TransportException;
+use TornadoApi\Exception\WaitTimeoutException;
 use TornadoApi\JobOptions;
 use TornadoApi\Model\JobStatus;
 use TornadoApi\Storage;
@@ -189,6 +191,36 @@ final class CurlTransportTest extends TestCase
             self::assertStringNotContainsString(self::KEY, (string) $e);
         }
         self::assertLessThan(1.8, microtime(true) - $started);
+    }
+
+    /**
+     * @return iterable<string, array{\Closure(Client): mixed}>
+     */
+    public static function shortWaits(): iterable
+    {
+        yield 'job' => [static fn (Client $client) => $client->waitForJob('j1', timeout: 0.3)];
+        yield 'batch' => [static fn (Client $client) => $client->waitForBatch('b1', timeout: 0.3)];
+    }
+
+    #[DataProvider('shortWaits')]
+    public function testAWaitEndsAtItsLimitWhenTheApiIsSilent(\Closure $wait): void
+    {
+        // The system accepts the connection, and nobody reads it.
+        $silent = stream_socket_server('tcp://127.0.0.1:0');
+        self::assertNotFalse($silent);
+        $client = new Client(self::KEY, baseUrl: 'http://' . stream_socket_get_name($silent, false), timeout: 5.0);
+
+        $started = microtime(true);
+        try {
+            $wait($client);
+            self::fail('An exception was expected.');
+        } catch (WaitTimeoutException $e) {
+            $cause = $e->getPrevious();
+            self::assertInstanceOf(TransportException::class, $cause);
+            self::assertTrue($cause->isTimeout());
+        }
+        self::assertLessThan(2.0, microtime(true) - $started);
+        fclose($silent);
     }
 
     public function testConnectionRefused(): void

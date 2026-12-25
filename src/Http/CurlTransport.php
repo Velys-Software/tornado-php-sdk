@@ -60,7 +60,7 @@ final class CurlTransport implements Transport
             \CURLOPT_HTTPHEADER => $headerLines,
             \CURLOPT_RETURNTRANSFER => true,
             \CURLOPT_FOLLOWLOCATION => false,
-            \CURLOPT_TIMEOUT_MS => (int) ceil($this->timeout * 1000),
+            \CURLOPT_TIMEOUT_MS => (int) ceil(min($this->timeout, $request->maxDuration() ?? \INF) * 1000),
             \CURLOPT_CONNECTTIMEOUT_MS => (int) ceil($this->connectTimeout * 1000),
             \CURLOPT_NOSIGNAL => true,
             // When a reused connection drops, curl silently sends the request again,

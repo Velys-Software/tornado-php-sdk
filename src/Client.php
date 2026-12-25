@@ -10,6 +10,7 @@ use TornadoApi\Exception\ApiException;
 use TornadoApi\Exception\ExceptionInterface;
 use TornadoApi\Exception\InvalidArgumentException;
 use TornadoApi\Exception\InvalidRequestException;
+use TornadoApi\Exception\RateLimitException;
 use TornadoApi\Exception\ServerException;
 use TornadoApi\Exception\TransportException;
 use TornadoApi\Exception\UnexpectedResponseException;
@@ -54,6 +55,9 @@ final class Client
     public const VERSION = '0.1.1';
     public const USER_AGENT = 'tornado-sdk-php/' . self::VERSION;
     public const DEFAULT_BASE_URL = 'https://api.tornadoapi.io';
+
+    /** Seconds left to a read started just before the end of a wait. */
+    private const SHORTEST_LAST_READ = 0.5;
 
     private readonly Secret $apiKey;
     private readonly string $baseUrl;
@@ -143,29 +147,24 @@ final class Client
      * Failed, Warning, Skipped, Cancelled, CancelledByAdmin) and returns it.
      * It does not throw on Failed or Warning: inspect the returned job.
      *
-     * @param float $timeout      maximum wait in seconds
+     * @param float $timeout      maximum wait in seconds; it also cuts a read in progress, except with a {@see Http\Psr18Transport}
      * @param float $pollInterval delay between two reads (the documentation suggests 2 to 5 seconds)
      *
      * @throws WaitTimeoutException when the job is still running after `$timeout`
      */
     public function waitForJob(string $jobId, float $timeout = 600.0, float $pollInterval = 3.0): Job
     {
-        self::checkWait($timeout, $pollInterval);
-        $deadline = $this->clock->now() + $timeout;
-        while (true) {
-            $job = $this->getJob($jobId);
-            if ($job->isFinal()) {
-                return $job;
-            }
-            $remaining = $deadline - $this->clock->now();
-            if ($remaining <= 0) {
-                throw new WaitTimeoutException(
-                    sprintf('Job %s has no final status after %s s (last status: %s).', $jobId, self::seconds($timeout), $job->rawStatus === '' ? 'unknown' : $job->rawStatus),
-                    lastJob: $job,
-                );
-            }
-            $this->clock->sleep(min($pollInterval, $remaining));
-        }
+        return $this->poll(
+            '/jobs/' . self::segment($jobId),
+            Job::fromArray(...),
+            $timeout,
+            $pollInterval,
+            static fn (?Job $last, ?ExceptionInterface $cause): WaitTimeoutException => new WaitTimeoutException(
+                sprintf('Job %s has no final status after %s s (last status: %s).', $jobId, self::seconds($timeout), ($last?->rawStatus ?? '') === '' ? 'unknown' : $last->rawStatus),
+                lastJob: $last,
+                previous: $cause,
+            ),
+        );
     }
 
     /**
@@ -288,22 +287,17 @@ final class Client
      */
     public function waitForBatch(string $batchId, float $timeout = 3600.0, float $pollInterval = 10.0): Batch
     {
-        self::checkWait($timeout, $pollInterval);
-        $deadline = $this->clock->now() + $timeout;
-        while (true) {
-            $batch = $this->getBatch($batchId);
-            if ($batch->isFinal()) {
-                return $batch;
-            }
-            $remaining = $deadline - $this->clock->now();
-            if ($remaining <= 0) {
-                throw new WaitTimeoutException(
-                    sprintf('Batch %s is not finished after %s s (%d of %d episodes done).', $batchId, self::seconds($timeout), $batch->doneEpisodes(), $batch->totalEpisodes),
-                    lastBatch: $batch,
-                );
-            }
-            $this->clock->sleep(min($pollInterval, $remaining));
-        }
+        return $this->poll(
+            '/batch/' . self::segment($batchId),
+            Batch::fromArray(...),
+            $timeout,
+            $pollInterval,
+            static fn (?Batch $last, ?ExceptionInterface $cause): WaitTimeoutException => new WaitTimeoutException(
+                sprintf('Batch %s is not finished after %s s (%s).', $batchId, self::seconds($timeout), $last === null ? 'no state read' : sprintf('%d of %d episodes done', $last->doneEpisodes(), $last->totalEpisodes)),
+                lastBatch: $last,
+                previous: $cause,
+            ),
+        );
     }
 
     /**
@@ -399,6 +393,45 @@ final class Client
     }
 
     /**
+     * Reads `$path` until its state is final. `$timeout` also limits the read in
+     * progress and its retries.
+     *
+     * @template T of Job|Batch
+     *
+     * @param \Closure(array<string, mixed>): T                          $read
+     * @param \Closure(T|null, ExceptionInterface|null): WaitTimeoutException $timedOut
+     *
+     * @return T
+     */
+    private function poll(string $path, \Closure $read, float $timeout, float $pollInterval, \Closure $timedOut): Job|Batch
+    {
+        if (!($timeout > 0) || !($pollInterval > 0)) {
+            throw new InvalidArgumentException('The timeout and the poll interval must be greater than zero.');
+        }
+        $deadline = $this->clock->now() + $timeout;
+        $last = null;
+        while (true) {
+            try {
+                $last = $read($this->request('GET', $path, deadline: $deadline));
+            } catch (TransportException|RateLimitException|ServerException $e) {
+                // curl counts in milliseconds: it can end the last attempt just before the deadline.
+                if ($deadline - $this->clock->now() > 0.001) {
+                    throw $e;
+                }
+                throw $timedOut($last, $e);
+            }
+            if ($last->isFinal()) {
+                return $last;
+            }
+            $remaining = $deadline - $this->clock->now();
+            if ($remaining <= 0) {
+                throw $timedOut($last, null);
+            }
+            $this->clock->sleep(min($pollInterval, $remaining));
+        }
+    }
+
+    /**
      * Sends a request with retries and returns the decoded JSON object.
      *
      * @param array<string, string|int>               $query
@@ -406,6 +439,7 @@ final class Client
      * @param bool                                    $createsJob  not sent again when the API may have received it, unless the client opted in
      * @param bool                                    $idempotent  see {@see Request::isIdempotent()}; always false when `$createsJob`
      * @param ServerException|TransportException|null $lostAttempt receives the first failure after which the API may have applied the request
+     * @param float|null                              $deadline    {@see Clock::now()} after which nothing is retried; also limits each attempt
      *
      * @return array<string, mixed>
      */
@@ -417,6 +451,7 @@ final class Client
         bool $createsJob = false,
         bool $idempotent = true,
         ServerException|TransportException|null &$lostAttempt = null,
+        ?float $deadline = null,
     ): array {
         $url = $this->baseUrl . $path . ($query === [] ? '' : '?' . http_build_query($query, '', '&', \PHP_QUERY_RFC3986));
         $headers = ['Accept' => 'application/json', 'User-Agent' => self::USER_AGENT];
@@ -438,6 +473,9 @@ final class Client
         $retryOnServerError = !$createsJob || $this->retryJobCreationOnServerError;
 
         for ($attempt = 0; ; ++$attempt) {
+            if ($deadline !== null) {
+                $request = $request->withMaxDuration(max(self::SHORTEST_LAST_READ, $deadline - $this->clock->now()));
+            }
             try {
                 $response = $this->transport->send($request);
             } catch (TransportException $e) {
@@ -448,10 +486,9 @@ final class Client
                 if (!$e->isConnectionFailure()) {
                     $lostAttempt ??= $e;
                 }
-                if ($attempt >= $this->maxRetries || !($retryOnServerError || $e->isConnectionFailure())) {
+                if ($attempt >= $this->maxRetries || !($retryOnServerError || $e->isConnectionFailure()) || !$this->sleepBefore($deadline, $this->backoff($attempt))) {
                     throw $e;
                 }
-                $this->clock->sleep($this->backoff($attempt));
                 continue;
             }
 
@@ -472,11 +509,21 @@ final class Client
                 throw $error;
             }
             $delay = $error->getRetryAfter() ?? $this->backoff($attempt);
-            if ($delay > $this->maxRetryDelay) {
+            if ($delay > $this->maxRetryDelay || !$this->sleepBefore($deadline, $delay)) {
                 throw $error;
             }
-            $this->clock->sleep($delay);
         }
+    }
+
+    /**
+     * Sleeps `$delay`, or only until `$deadline` and returns false when it comes first.
+     */
+    private function sleepBefore(?float $deadline, float $delay): bool
+    {
+        $remaining = $deadline === null ? \INF : $deadline - $this->clock->now();
+        $this->clock->sleep(max(0.0, min($delay, $remaining)));
+
+        return $delay < $remaining;
     }
 
     private static function lostJobMessage(TransportException|UnexpectedResponseException $e): string
@@ -524,13 +571,6 @@ final class Client
         }
 
         return rawurlencode($id);
-    }
-
-    private static function checkWait(float $timeout, float $pollInterval): void
-    {
-        if (!($timeout > 0) || !($pollInterval > 0)) {
-            throw new InvalidArgumentException('The timeout and the poll interval must be greater than zero.');
-        }
     }
 
     private static function seconds(float $value): string

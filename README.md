@@ -64,7 +64,7 @@ use TornadoApi\Model\JobStatus;
 try {
     $job = $tornado->waitForJob($jobId, timeout: 900, pollInterval: 3);
 } catch (WaitTimeoutException $e) {
-    $last = $e->getLastJob(); // last state read, for example Processing / Uploading
+    $last = $e->getLastJob(); // last state read, for example Processing / Uploading; null if none could be read
     // keep the job ID and check it again later
     return;
 }
@@ -89,7 +89,7 @@ switch ($job->status) {
 }
 ```
 
-`timeout` (default 600 s) and `pollInterval` (default 3 s) are in seconds. For long videos, prefer a webhook to a long wait.
+`timeout` (default 600 s) and `pollInterval` (default 3 s) are in seconds. The maximum wait also cuts a read in progress and its retries, within half a second; `getPrevious()` then gives the error of the last read. For long videos, prefer a webhook to a long wait.
 
 ## Webhooks
 
@@ -254,7 +254,7 @@ Beyond about 2 minutes, a gateway can answer 5xx while the batch is still create
 
 ## Using your own HTTP client (PSR-18)
 
-Wrap any PSR-18 client in `Psr18Transport`. Timeouts, proxies and TLS settings then come from that client. Configure it not to follow redirects, and not to retry POST or DELETE requests on its own.
+Wrap any PSR-18 client in `Psr18Transport`. Timeouts, proxies and TLS settings then come from that client: `waitForJob()` and `waitForBatch()` cannot cut its request in progress, and can end one request later than their maximum wait. Configure it not to follow redirects, and not to retry POST or DELETE requests on its own.
 
 Guzzle and Symfony HttpClient use curl and keep connections open. When a reused connection drops, curl silently sends the request again, whatever its method, and the SDK cannot see it: `createJob()`, `createBulkJobs()` or `retryJob()` would then **create the job twice**. Set `CURLOPT_FRESH_CONNECT` as below to prevent it for all three; each call then opens its own connection. The default transport already does this where it is needed.
 

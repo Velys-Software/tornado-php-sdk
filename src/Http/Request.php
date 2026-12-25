@@ -17,6 +17,7 @@ final class Request
     public const API_KEY_HEADER = 'x-api-key';
 
     private ?Secret $body;
+    private ?float $maxDuration = null;
 
     /**
      * @param array<string, string> $headers    headers other than the API key
@@ -66,6 +67,23 @@ final class Request
     public function isIdempotent(): bool
     {
         return $this->idempotent;
+    }
+
+    /**
+     * Longest time this request may take, in seconds, when it is shorter than the
+     * timeout of the transport; null when only that timeout applies.
+     */
+    public function maxDuration(): ?float
+    {
+        return $this->maxDuration;
+    }
+
+    public function withMaxDuration(float $seconds): self
+    {
+        $request = clone $this;
+        $request->maxDuration = $seconds;
+
+        return $request;
     }
 
     /**
