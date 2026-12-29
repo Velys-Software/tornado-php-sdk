@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace TornadoApi;
 
 use TornadoApi\Exception\WebhookException;
+use TornadoApi\Internal\Data;
+use TornadoApi\Model\ContentNotice;
 
 /**
  * Helpers for receiving Tornado API webhooks.
@@ -138,5 +140,18 @@ final class Webhook
 
         /** @var array<string, mixed> $payload */
         return $payload;
+    }
+
+    /**
+     * The `content_notice` of a decoded `job_completed` event, null on every
+     * event that does not carry one.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public static function contentNotice(array $payload): ?ContentNotice
+    {
+        $notice = Data::object($payload, 'content_notice');
+
+        return $notice === null ? null : ContentNotice::fromArray($notice);
     }
 }

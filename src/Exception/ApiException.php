@@ -67,7 +67,9 @@ class ApiException extends \RuntimeException implements ExceptionInterface
         }
         $detail = preg_replace('/\s+/', ' ', $detail) ?? $detail;
         if (\strlen($detail) > self::MAX_DETAIL_LENGTH) {
-            $detail = substr($detail, 0, self::MAX_DETAIL_LENGTH) . '...';
+            // Do not cut a multi-byte character: json_encode() would refuse the message.
+            for ($end = self::MAX_DETAIL_LENGTH; $end > 0 && (\ord($detail[$end]) & 0xC0) === 0x80; --$end);
+            $detail = substr($detail, 0, $end) . '...';
         }
 
         $message = sprintf('Tornado API returned HTTP %d for %s %s', $status, $method, $path)

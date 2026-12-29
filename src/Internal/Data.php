@@ -39,7 +39,7 @@ final class Data
             return $value;
         }
         if (\is_float($value) && is_finite($value) && floor($value) === $value
-            && $value >= \PHP_INT_MIN && $value <= \PHP_INT_MAX) {
+            && $value >= \PHP_INT_MIN && $value < \PHP_INT_MAX) {
             return (int) $value;
         }
         if (\is_string($value) && preg_match('/^-?\d+$/', $value) === 1) {
@@ -111,6 +111,18 @@ final class Data
         }
 
         return $items;
+    }
+
+    /**
+     * @param array<array-key, mixed> $data
+     *
+     * @return list<int>
+     */
+    public static function intList(array $data, string $key): array
+    {
+        $value = $data[$key] ?? null;
+
+        return \is_array($value) ? array_values(array_filter($value, \is_int(...))) : [];
     }
 
     /**

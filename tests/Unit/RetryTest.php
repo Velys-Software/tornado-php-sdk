@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace TornadoApi\Tests\Unit;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use TornadoApi\Exception\InvalidRequestException;
 use TornadoApi\Exception\RateLimitException;
 use TornadoApi\Exception\ServerException;
 use TornadoApi\Exception\TransportException;
+use TornadoApi\Exception\UnexpectedResponseException;
 use TornadoApi\Tests\Support\ClientFactory;
 
 final class RetryTest extends TestCase
@@ -165,6 +168,129 @@ final class RetryTest extends TestCase
 
         self::assertSame('j1', $client->createJob('https://www.youtube.com/watch?v=x')->jobId);
         self::assertCount(2, $this->transport->requests);
+    }
+
+    public function testConfirmedCreationWithAnUnreadableBodyIsNotSentAgain(): void
+    {
+        $client = $this->client(retryJobCreationOnServerError: true);
+        $this->transport->raw(201, '{"job_id":');
+
+        try {
+            $client->createJob('https://www.youtube.com/watch?v=x');
+            self::fail('An exception was expected.');
+        } catch (UnexpectedResponseException $e) {
+            self::assertStringContainsString('The API created the job, but its ID was lost', $e->getMessage());
+        }
+        self::assertCount(1, $this->transport->requests);
+    }
+
+    /**
+     * @return iterable<string, array{TransportException|int}>
+     */
+    public static function lostAttempts(): iterable
+    {
+        yield 'lost connection' => [new TransportException('connection reset')];
+        yield '5xx' => [500];
+    }
+
+    private function failFirst(TransportException|int $failure): void
+    {
+        if ($failure instanceof TransportException) {
+            $this->transport->fail($failure);
+        } else {
+            $this->transport->json($failure, ['error' => 'first failure']);
+        }
+    }
+
+    #[DataProvider('lostAttempts')]
+    public function testCancelRefusedAfterALostAttemptSucceedsWhenTheJobIsCancelled(TransportException|int $failure): void
+    {
+        $client = $this->client();
+        $this->failFirst($failure);
+        $this->transport->json(400, ['error' => 'Job cannot be cancelled (already finished)']);
+        $this->transport->json(200, ['id' => 'j1', 'status' => 'Cancelled']);
+
+        $result = $client->cancelJob('j1');
+
+        self::assertSame('j1', $result->jobId);
+        self::assertSame('cancelled', $result->status);
+        self::assertSame('GET', $this->transport->last()->method());
+        self::assertCount(3, $this->transport->requests);
+    }
+
+    public function testCancelRefusedAfterALostAttemptFailsWhenTheJobIsNotCancelled(): void
+    {
+        foreach ([[200, ['id' => 'j1', 'status' => 'Completed']], [404, null]] as [$status, $job]) {
+            $client = $this->client();
+            $this->transport->fail(new TransportException('connection reset'));
+            $this->transport->json(400, ['error' => 'Job cannot be cancelled (already finished)']);
+            $this->transport->json($status, $job);
+
+            try {
+                $client->cancelJob('j1');
+                self::fail('An exception was expected.');
+            } catch (InvalidRequestException $e) {
+                self::assertSame('Job cannot be cancelled (already finished)', $e->getErrorCode());
+            }
+            self::assertSame(0, $this->transport->remaining());
+        }
+    }
+
+    public function testCancelRefusedWithoutALostAttemptIsReportedAsIs(): void
+    {
+        $client = $this->client();
+        $this->transport->fail(new TransportException('connect failed', connectionFailed: true));
+        $this->transport->json(429, ['error' => 'rate_limit_exceeded']);
+        $this->transport->json(400, ['error' => 'Job cannot be cancelled (already finished)']);
+
+        $this->expectException(InvalidRequestException::class);
+        $client->cancelJob('j1');
+    }
+
+    #[DataProvider('lostAttempts')]
+    public function testDeleteFileRefusedAfterALostAttemptReportsTheFirstFailure(TransportException|int $failure): void
+    {
+        $client = $this->client();
+        $this->failFirst($failure);
+        $this->transport->json(503, ['error' => 'second failure']);
+        $this->transport->json(400, ['error' => 'Job has no file to delete']);
+
+        try {
+            $client->deleteJobFile('j1');
+            self::fail('An exception was expected.');
+        } catch (TransportException|ServerException $e) {
+            self::assertStringContainsString($failure instanceof TransportException ? 'connection reset' : 'first failure', $e->getMessage());
+        }
+    }
+
+    public function testDeleteFileRefusedAtOnceIsReportedAsIs(): void
+    {
+        $client = $this->client();
+        $this->transport->json(400, ['error' => 'Job has no file to delete']);
+
+        $this->expectException(InvalidRequestException::class);
+        $client->deleteJobFile('j1');
+    }
+
+    public function testOnlyRequestsSafeToRepeatAreMarkedIdempotent(): void
+    {
+        $client = $this->client();
+        $calls = [
+            'getMetadata' => [true, static fn () => $client->getMetadata('u')],
+            'isShort' => [true, static fn () => $client->isShort('u')],
+            'startBatch' => [true, static fn () => $client->startBatch('b')],
+            'getJob' => [true, static fn () => $client->getJob('j')],
+            'createJob' => [false, static fn () => $client->createJob('u')],
+            'createBulkJobs' => [false, static fn () => $client->createBulkJobs(['u'])],
+            'retryJob' => [false, static fn () => $client->retryJob('j')],
+            'cancelJob' => [false, static fn () => $client->cancelJob('j')],
+            'deleteJobFile' => [false, static fn () => $client->deleteJobFile('j')],
+        ];
+        foreach ($calls as $name => [$idempotent, $call]) {
+            $this->transport->json(200, ['id' => 'x']);
+            $call();
+            self::assertSame($idempotent, $this->transport->last()->isIdempotent(), $name);
+        }
     }
 
     public function testReadOnlyPostsAreRetriedOnServerError(): void

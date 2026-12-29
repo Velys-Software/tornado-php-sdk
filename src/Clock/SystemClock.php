@@ -19,7 +19,9 @@ final class SystemClock implements Clock
     public function sleep(float $seconds): void
     {
         if ($seconds > 0) {
-            usleep((int) round($seconds * 1_000_000));
+            // usleep() keeps only 32 bits of its argument: about 71 minutes.
+            sleep((int) $seconds);
+            usleep((int) round(fmod($seconds, 1.0) * 1_000_000));
         }
     }
 }

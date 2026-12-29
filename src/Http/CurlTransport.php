@@ -10,7 +10,8 @@ use TornadoApi\Exception\TransportException;
 
 /**
  * Default transport, built on the curl extension. It reuses one curl handle
- * so that consecutive requests share the same connection.
+ * so that consecutive requests share the same connection, except those that
+ * must not be sent twice.
  */
 final class CurlTransport implements Transport
 {
@@ -59,9 +60,12 @@ final class CurlTransport implements Transport
             \CURLOPT_HTTPHEADER => $headerLines,
             \CURLOPT_RETURNTRANSFER => true,
             \CURLOPT_FOLLOWLOCATION => false,
-            \CURLOPT_TIMEOUT_MS => (int) ceil($this->timeout * 1000),
+            \CURLOPT_TIMEOUT_MS => (int) ceil(min($this->timeout, $request->maxDuration() ?? \INF) * 1000),
             \CURLOPT_CONNECTTIMEOUT_MS => (int) ceil($this->connectTimeout * 1000),
             \CURLOPT_NOSIGNAL => true,
+            // When a reused connection drops, curl silently sends the request again,
+            // whatever its method.
+            \CURLOPT_FRESH_CONNECT => !$request->isIdempotent(),
             \CURLOPT_ENCODING => '',
             \CURLOPT_HEADERFUNCTION => static function ($curl, string $line) use (&$headers): int {
                 $trimmed = trim($line);
@@ -84,7 +88,9 @@ final class CurlTransport implements Transport
 
         $result = curl_exec($handle);
         if (!\is_string($result)) {
-            throw TransportException::fromCurl(curl_errno($handle), curl_error($handle), $request->method(), $request->url());
+            $requestStarted = curl_getinfo($handle, \CURLINFO_PRETRANSFER_TIME) > 0 || curl_getinfo($handle, \CURLINFO_REQUEST_SIZE) > 0;
+            $status = (int) curl_getinfo($handle, \CURLINFO_RESPONSE_CODE);
+            throw TransportException::fromCurl(curl_errno($handle), curl_error($handle), $request->method(), $request->url(), $requestStarted, $status ?: null);
         }
 
         return new Response((int) curl_getinfo($handle, \CURLINFO_RESPONSE_CODE), $headers, $result);
