@@ -135,7 +135,7 @@ The main properties of `Job` are:
 | `subtitleUrl` | Delivery URL of the subtitles |
 | `thumbnailUrl` | Delivery URL of the thumbnail |
 | `clipFiles` | One entry per clip, in request order |
-| `contentNotice` | Set when the file does not start at the beginning of the video |
+| `contentNotice` | Set on a full-video job whose file starts later than the video, because the first part of a live replay could not be retrieved |
 | `reencodingNotice` | Set when the file was delivered without the conversion asked for |
 | `fileSize` | Size of the delivered file, in bytes |
 | `error` | Human-readable reason; the text can change |
@@ -198,7 +198,7 @@ Exceptions are in `TornadoApi\Exception`. All implement `ExceptionInterface`.
 
 | Exception | Raised for |
 |---|---|
-| `ApiException` | HTTP error, base of the classes below |
+| `ApiException` | HTTP error, base of the seven classes below, down to `ServerException` |
 | `InvalidRequestException` | 400, 413, 415, 422 |
 | `AuthenticationException` | 401 |
 | `PermissionDeniedException` | 403 |
@@ -229,7 +229,7 @@ The option is `retryJobCreationOnServerError`. Turning it on can create a job tw
 
 With `Psr18Transport`, a connection that could not be opened counts as a network error for creation calls, because PSR-18 does not tell it apart: it is not retried, unless the option is on. curl can also send a request again by itself when a reused connection drops, which **can create a job twice**. The default transport prevents it. With your own client based on curl, set `CURLOPT_FRESH_CONNECT` to `true`; the [README](README.md) shows how for Guzzle and Symfony.
 
-When the API accepted a creation but the answer was cut or could not be read, nothing is sent again, even with the option on. The exception says that the ID was lost: find the job with `listJobs`.
+Once a success status has arrived for a creation, nothing is sent again, even with the option on and even if the rest of the answer is cut. The exception says that the ID was lost: find the job with `listJobs`. With `Psr18Transport`, this works only if your client reports the status of the cut answer, as Guzzle and Symfony do. With another client, such as Buzz, the creation is sent again when the option is on.
 
 When the answer to `cancelJob` or `deleteJobFile` is lost, the next attempt can get a 400 because the first one worked. `cancelJob` then reads the job once and succeeds if it is `Cancelled`. `deleteJobFile` throws the first failure, not the misleading 400.
 
@@ -261,7 +261,7 @@ Tornado has two families of notifications. Endpoints created for an organization
 
 | Static method of `Webhook` | Role |
 |---|---|
-| `verifyKey(?string $received, string $expected)` | Compares the shared key in constant time; returns a boolean |
+| `verifyKey(?string $receivedKey, string $expectedKey)` | Compares the shared key in constant time; returns a boolean |
 | `parseSignatureHeader(string $header)` | Returns a `WebhookSignature` with `timestamp` and `v1` |
 | `isTimestampWithinTolerance(int $timestamp, int $toleranceSeconds, ?int $now = null)` | Checks the age of the timestamp |
 | `decodePayload(string $rawBody)` | Returns the event as an array |
@@ -331,7 +331,7 @@ composer install
 vendor/bin/phpunit
 ```
 
-Unit tests use a mock transport; integration tests use the web server built into PHP. None calls the real API. `tests/Unit/DocumentedFieldsTest.php` compares the results with the fields of the API documentation. GitHub Actions runs the tests on PHP 8.1 and 8.6.
+Unit tests use a mock transport; integration tests use local PHP servers or an in-memory PSR-18 client. None calls the real API. `tests/Unit/DocumentedFieldsTest.php` compares the results with the fields of the API documentation. GitHub Actions runs the tests on PHP 8.1 and 8.6.
 
 | Path | Content |
 |---|---|
