@@ -1,6 +1,6 @@
 # Tornado PHP SDK reference
 
-Describes version 0.1.0 of the SDK.
+Describes version 0.1.1 of the SDK.
 
 This page lists the main types and methods of the SDK. For a guided introduction, read the [README](README.md). For the meaning of every API field, read the [API documentation](https://docs.tornadoapi.io).
 
@@ -27,7 +27,7 @@ composer config repositories.tornado-php vcs https://github.com/Velys-Software/t
 composer require tornadoapi/tornado-php:^0.1
 ```
 
-- Namespace `TornadoApi`, version 0.1.0.
+- Namespace `TornadoApi`, version 0.1.1.
 - PHP 8.1 or later with `ext-json`. The default transport needs `ext-curl`; a PSR-18 client can replace it.
 
 ## Client and options
@@ -51,7 +51,7 @@ $tornado = new Client(getenv('TORNADO_API_KEY') ?: '');
 | `transport` | `null` (cURL) | A `TornadoApi\Http\Transport` |
 | `clock` | `null` (system) | A `TornadoApi\Clock\Clock`, useful in tests |
 
-The SDK reads no environment variable by itself. To use your own HTTP client, pass `new Psr18Transport($client, $requestFactory, $streamFactory)`. In that case, set its timeouts and redirect policy on that client.
+The SDK reads no environment variable by itself. To use your own HTTP client, pass `new Psr18Transport($client, $requestFactory, $streamFactory)`. In that case, set its timeouts on that client, and configure it not to follow redirects and not to retry on its own. A client based on curl, such as Guzzle, also needs `CURLOPT_FRESH_CONNECT`: see [Retries and timeouts](#retries-and-timeouts).
 
 ## Methods
 
@@ -135,6 +135,8 @@ The main properties of `Job` are:
 | `subtitleUrl` | Delivery URL of the subtitles |
 | `thumbnailUrl` | Delivery URL of the thumbnail |
 | `clipFiles` | One entry per clip, in request order |
+| `contentNotice` | Set when the file does not start at the beginning of the video |
+| `reencodingNotice` | Set when the file was delivered without the conversion asked for |
 | `fileSize` | Size of the delivered file, in bytes |
 | `error` | Human-readable reason; the text can change |
 | `errorType` | `error` or `warning` |
@@ -170,13 +172,13 @@ The main properties of `Job` are:
 | `waitForJob` | 600 seconds | 3 seconds |
 | `waitForBatch` | 3600 seconds | 10 seconds |
 
-When the time is over, a `WaitTimeoutException` is thrown; `getLastJob()` and `getLastBatch()` return the last state read.
+When the time is over, a `WaitTimeoutException` is thrown; `getLastJob()` and `getLastBatch()` return the last state read, or `null` if no read succeeded. The limit also cuts a read in progress and its retries, within half a second; `getPrevious()` then gives the error of that read. With `Psr18Transport`, a request in progress is not cut, so the wait can end one request later.
 
 ## Bulk requests and batches
 
 A bulk request and a batch are different things:
 
-- A **bulk request** submits 1 to 100 URLs that share the same options. Its `batch_id` groups the jobs, but it cannot be read with `GET /batch/{id}`: follow each returned job ID. The API can accept only part of the list: compare the returned total with the number of URLs you sent. `rejected_jobs` in the response then gives the refused positions, from 0. Read it in `raw['rejected_jobs']`.
+- A **bulk request** submits 1 to 100 URLs that share the same options. Its `batch_id` groups the jobs, but it cannot be read with `GET /batch/{id}`: follow each returned job ID. The API can accept only part of the list: compare the returned total with the number of URLs you sent. `rejectedJobs` then gives the positions, from 0, of the items to submit again. It is empty when every item was accepted.
 - A **batch** is created by the API when the URL of a job is a playlist, a channel or a Spotify show. It has its own status and counters. A video link that also names a playlist (`watch?v=…&list=PL…`) counts as a playlist: every video is downloaded, and each one is billed.
 
 | Batch status | Meaning |
@@ -204,7 +206,7 @@ Exceptions are in `TornadoApi\Exception`. All implement `ExceptionInterface`.
 | `ConflictException` | 409 |
 | `RateLimitException` | 429 |
 | `ServerException` | 5xx |
-| `TransportException` | No HTTP response; see `isTimeout()` and `isConnectionFailure()` |
+| `TransportException` | No complete HTTP response; see `isTimeout()`, `isConnectionFailure()` and `getResponseStatus()`, the status received before the answer was cut |
 | `UnexpectedResponseException` | The response could not be read |
 | `WaitTimeoutException` | A wait reached its limit |
 | `InvalidArgumentException`, `LogicException` | Incorrect use of the SDK |
@@ -225,13 +227,19 @@ Branch on the status and on the failure kind, not on the text of the error.
 
 The option is `retryJobCreationOnServerError`. Turning it on can create a job twice.
 
-This table describes the retries made by the SDK. In version 0.1.0, cURL can also send a `POST` again by itself when a reused connection drops, so a creation can be received twice even with the option off. With `Psr18Transport`, the behavior depends on your HTTP client, and a connection that could not be opened is not retried for creation calls.
+With `Psr18Transport`, a connection that could not be opened counts as a network error for creation calls, because PSR-18 does not tell it apart: it is not retried, unless the option is on. curl can also send a request again by itself when a reused connection drops, which **can create a job twice**. The default transport prevents it. With your own client based on curl, set `CURLOPT_FRESH_CONNECT` to `true`; the [README](README.md) shows how for Guzzle and Symfony.
+
+When the API accepted a creation but the answer was cut or could not be read, nothing is sent again, even with the option on. The exception says that the ID was lost: find the job with `listJobs`.
+
+When the answer to `cancelJob` or `deleteJobFile` is lost, the next attempt can get a 400 because the first one worked. `cancelJob` then reads the job once and succeeds if it is `Cancelled`. `deleteJobFile` throws the first failure, not the misleading 400.
 
 The wait doubles at each attempt, with random jitter between 50% and 100%. When the API gives a delay (`Retry-After` in seconds or as a date, or `retry_after` in the body), the client uses it. A delay above `maxRetryDelay` is not waited: the exception is thrown at once.
 
 The cURL transport does not follow redirects.
 
-**Before you submit again after an error:** an error without a response does not prove that nothing was created. The API can keep creating jobs, for example for a long channel, after the client gave up. Look at `listJobs` first, because a second submission is downloaded and billed too.
+**Before you submit again after an error:** an error without a response does not prove that nothing was created. The API can keep creating jobs, for example for a long channel, after the client gave up. Look at `listJobs` first, because a second submission is downloaded and billed too. The jobs of a batch carry its batch ID.
+
+**Large playlists, channels and shows** can take minutes to list, and the API answers only once the list is complete. Use a client created with `timeout: 120` for that call. Beyond about 2 minutes, a gateway can answer 5xx while the batch is still being created.
 
 The end of a wait does not stop the job: it continues on the server. [Cancelling a job](https://docs.tornadoapi.io/api-reference/jobs/cancel) while it downloads is billed for the data already downloaded.
 
@@ -257,6 +265,7 @@ Tornado has two families of notifications. Endpoints created for an organization
 | `parseSignatureHeader(string $header)` | Returns a `WebhookSignature` with `timestamp` and `v1` |
 | `isTimestampWithinTolerance(int $timestamp, int $toleranceSeconds, ?int $now = null)` | Checks the age of the timestamp |
 | `decodePayload(string $rawBody)` | Returns the event as an array |
+| `contentNotice(array $payload)` | Returns the `ContentNotice` of a decoded `job_completed` event, or `null` |
 
 Constants: `Webhook::KEY_HEADER`, `Webhook::SIGNATURE_HEADER`, one per job event (`Webhook::JOB_COMPLETED`, `Webhook::BATCH_COMPLETED`, and so on), `Webhook::ORG_JOB_COMPLETED` and `Webhook::ORG_JOB_FAILED`.
 
@@ -292,12 +301,10 @@ Submit several URLs:
 use TornadoApi\BulkItem;
 use TornadoApi\BulkOptions;
 
-$bulk = $tornado->createBulkJobs(
-    ['https://www.youtube.com/watch?v=VIDEO_ID', new BulkItem('https://www.youtube.com/watch?v=VIDEO_ID_2', 'second')],
-    new BulkOptions(folder: 'my-folder'),
-);
+$jobs = ['https://www.youtube.com/watch?v=VIDEO_ID', new BulkItem('https://www.youtube.com/watch?v=VIDEO_ID_2', 'second')];
+$bulk = $tornado->createBulkJobs($jobs, new BulkOptions(folder: 'my-folder'));
 print_r($bulk->jobIds);
-print_r($bulk->raw['rejected_jobs'] ?? []);
+$again = array_map(static fn (int $position) => $jobs[$position], $bulk->rejectedJobs); // submit these again
 ```
 
 Verify an organization webhook (endpoint in shared key mode):
@@ -324,7 +331,7 @@ composer install
 vendor/bin/phpunit
 ```
 
-Unit tests use a mock transport; integration tests use the web server built into PHP. None calls the real API.
+Unit tests use a mock transport; integration tests use the web server built into PHP. None calls the real API. `tests/Unit/DocumentedFieldsTest.php` compares the results with the fields of the API documentation. GitHub Actions runs the tests on PHP 8.1 and 8.6.
 
 | Path | Content |
 |---|---|
@@ -337,4 +344,4 @@ Unit tests use a mock transport; integration tests use the web server built into
 
 ## Publishing
 
-Composer reads the versions from the Git tags of this repository: `v0.1.0` is the current one. Change `Client::VERSION`, run the tests, then create the tag. The repository contains no release automation.
+Composer reads the versions from the Git tags of this repository: for example `v0.1.1`. Change `Client::VERSION`, run the tests, then create the tag. The repository contains no release automation.
